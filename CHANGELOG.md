@@ -4,6 +4,12 @@ All notable changes to `qalainau/filament-warp-saas` are documented here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+### Added
+
+- CSP nonce support: when the app gives responses a nonce with `Vite::useCspNonce()` (a Content Security Policy without `'unsafe-inline'`), the plugin adds it to the invoice page's print button, which uses `addEventListener` instead of an inline `onclick`. Without a nonce everything works as before.
+
 ## [0.2.0] - 2026-11-26
 
 ### Added
