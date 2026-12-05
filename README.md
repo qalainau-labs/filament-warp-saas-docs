@@ -14,6 +14,7 @@ You get a company of your own: switch the plan and watch a page appear and disap
 - [Tenant data map](#tenant-data-map)
 - [Plans, features and limits](#plans-features-and-limits)
 - [Trials and account status](#trials-and-account-status)
+- [Cancellation by the owner](#cancellation-by-the-owner)
 - [Members and invitations](#members-and-invitations)
 - [Data export and deletion](#data-export-and-deletion)
 - [Usage quotas](#usage-quotas)
@@ -677,6 +678,29 @@ ChargeHistory::section(
 
 `ChargeHistory::section(Model $tenant, string $name, Closure $link, string $key = 'warp_saas_charges', bool $cards = false): Section` returns a section with the latest 24 invoices (what for, total with tax, due date, status, invoice link). `$link` receives a `Charge` and returns a URL or `null`. `InvoiceLinks::forTenant(Charge $charge, Model $tenant, ?Panel $panel = null, bool $ended = false): ?string` returns the `http(s)` link your `issueInvoiceUsing()` gave, or the plugin's invoice page when `seller()` is set, or `null`.
 
+### Warnings before a limit
+
+Enable warnings so owners can upgrade before their team runs out of room:
+
+```php
+FilamentWarpSaasPlugin::make()
+    ->warnAt([80, 100])
+    ->upgradeUrl(fn (Model $tenant): string => route('plans', ['team' => $tenant]))
+    ->limitBanner();
+```
+
+Without `warnAt()`, warnings are disabled: no extra counts, email or banner. `warnAt([])` disables them again. Percentages must be integers from 1 to 100; duplicates are removed and values sorted. Unlimited and zero limits are excluded.
+
+Warnings are checked after `CountsTowardLimit` models are created, updated or deleted, invitations are sent or accepted, members are removed, and `setLimit()`, `resetLimit()` or `changePlan()` runs. Meters are checked after `record()` and after a reservation completes or fails with a known cost. If an operation jumps across several thresholds, only the highest is sent. The account row lock protects the claim, so concurrent operations cannot send the same threshold twice.
+
+Plan count warnings are stored in account `meta.limit_warnings`; deleting records or raising limits lowers the claimed threshold, allowing a later crossing to notify again. Monthly counts and budgets use `meta.meter_warnings` and start afresh each tenant-local calendar month. A shared budget produces one warning for its budget meter.
+
+Only owners (`members(owners: ...)`) receive the queued `Notifications\LimitNearing` mail. Run your application's mail queue worker; notifications wait until the transaction commits. `Events\LimitNearing` carries `tenant`, `kind` (`limit`, `meter` or `budget`), `name`, `label`, the crossed `percent`, `used`, `limit`, and nullable `resetsOn`. You can listen to it to add your own integrations.
+
+The team panel shows every current warning to owners at the top of the page, in warning color or danger at 100%. Counts are recomputed on each request, once per tenant within that request, so keep custom `countUsing()` queries efficient. The banner has no dismiss button. Hide it with `limitBanner(false)`, or pass a closure with named `panel`, `tenant`, and `user` arguments. Notifications remain enabled when the banner is hidden.
+
+The **See plans** link uses `upgradeUrl()` (a string or a closure receiving the tenant). By default it opens *Plan and usage*. With `planPage(false)`, it uses `contactUrl()`; without either destination the button is omitted. Raw SQL, bulk model deletes and direct membership pivot writes bypass model hooks: applications performing them should arrange a warning check through their normal model or member operations.
+
 ## Trials and account status
 
 The state of a team is decided in one place, `Account::status()`, in this order:
@@ -800,6 +824,49 @@ Schedule::command('warp-saas:notify-trials')->hourly();   // one run a day is en
 ```
 
 For each team whose number of days left is in `trialReminderDays()`, the owners get a mail that says how many days are left and which day is the last (in their own language when the user model implements `HasLocalePreference`) and the event `TrialEnding` is dispatched. `--dry-run` only lists who would get a mail. A team that has no owner is reported and skipped.
+
+## Cancellation by the owner
+
+Let owners cancel from *Plan and usage*, without contacting support. This is opt-in: without `cancellation()`, the page keeps its existing HTML and behavior.
+
+```php
+->plugin(FilamentWarpSaasPlugin::make()
+    ->cancellation())
+
+// Custom reasons (labels may be closures, evaluated when displayed).
+->cancellation(
+    reasons: ['price' => fn () => __('Price'), 'other' => fn () => __('Other')],
+    requireReason: true,
+    allowComment: true,
+)
+```
+
+The default six reasons cover price, missing features, ease of use, switching services, no longer needing the service, and other feedback. An unkeyed list uses each label as its key. Pass `reasons: []` for no reason field; a comment remains available unless `allowComment: false`. `requireReason` requires at least one checkbox when reasons are configured. Comments are optional and limited to 2,000 characters.
+
+The confirmation explains the last usable day, the data retention period and, when an export page is available, where to save data. A small cancellation link appears at the bottom of *Plan and usage*. Pending cancellations show a warning above the plan and a *Keep the contract* confirmation. Only the current tenant's owner can use these actions, including direct Livewire calls. The operator's account details show the request date, end date, reason labels and escaped comment.
+
+The end time is chosen in this order:
+
+| Account | Contract ends |
+| --- | --- |
+| Active, with a next charge date | Midnight at the start of that date in the tenant's timezone |
+| On trial | `trial_ends_at`; continuation after the trial is switched off |
+| Otherwise, with a paid period ending today or later | Midnight after the last paid day in the tenant's timezone |
+| Otherwise | Immediately |
+
+The tenant keeps access until the end time; no new period invoice is created at or after it. Existing invoices remain payable. Cancellation does not issue a refund. Deletion follows the existing `warp-saas:delete` workflow after the `dataRetention()` period (30 days by default).
+
+```php
+$account = WarpSaas::requestCancellation($tenant, ['too_expensive'], 'Feedback', $owner);
+$details = WarpSaas::cancellationOf($tenant); // null if absent
+// requested_at, ends_at (UTC ISO 8601), reasons, comment, requested_by
+
+$account = WarpSaas::withdrawCancellation($tenant, $owner);
+```
+
+Cancellation uses the existing `end()` operation and stores its details in account `meta.cancellation`. A second request or an already ended account throws `Exceptions\CancellationRefused` with a translated message. Withdrawal is allowed only while `ended_at` is in the future. It calls `resume()`, removes the cancellation details and leaves trial continuation switched off; the owner must choose it again.
+
+`Events\CancellationRequested` carries `$tenant`, `$account`, `$endsAt` (`CarbonImmutable`, UTC), `$reasons`, `$comment` and `$by`. `Events\CancellationWithdrawn` carries `$tenant`, `$account` and `$by`. Each successful operation dispatches its event once. The underlying `AccountEnded` / `AccountResumed` events also run. With `activityLog()` enabled, cancellation and withdrawal are recorded as `cancellation_requested` (with `ends_at` and `reasons`) and `cancellation_withdrawn`, without duplicate generic account entries. The PHP APIs are for trusted application code; the owner and opt-in checks are enforced by the page.
 
 ## Billing
 
@@ -995,6 +1062,62 @@ How additions are billed (`setAdditions()`) and the discount (`setPrepaidDiscoun
 - Nothing is refunded when a team ends in the middle of a prepaid period.
 - Run `php artisan migrate`: the migration `update_warp_saas_accounts_add_billing_months` adds `billing_months`, `billing_additions` and `billing_discount` to the account row.
 
+### Discount codes
+
+Share one code with many teams for referrals or events. This is opt-in: with no
+registered coupons, billing and page HTML stay unchanged. Define coupons in code
+(for example, in `AppServiceProvider::boot()`), rather than in the database:
+
+```php
+WarpSaas::coupon('WELCOME10', percent: 10, months: 3);
+WarpSaas::coupon('EVENT2026', amount: '20.00', months: 2, maxUses: 100,
+    until: '2026-12-31', plans: ['standard', 'pro'], label: fn () => __('Event discount'));
+
+$redemption = WarpSaas::redeemCoupon($team, 'welcome10', by: $user);
+$current = WarpSaas::couponOf($team);
+WarpSaas::removeCoupon($team); // Operator operation: affects future invoices.
+$definitions = WarpSaas::coupons(); // array<string, Billing\Coupon>
+```
+
+| Option / rule | Behavior |
+| --- | --- |
+| `code` | 3–32 ASCII letters, digits, `-` or `_`. Case insensitive; stored uppercase. |
+| `percent` / `amount` | Exactly one. Percent must be greater than 0 and at most 100. Amount is a positive discount **per month**, in the billing currency (same money notation as Billing). |
+| `months` | Number of billing months covered; `null` means unlimited. Prepaid invoices consume their covered months at once. |
+| `maxUses` | Maximum redemptions across all teams, including expired and removed ones; `null` means unlimited. Checked under the application's cache lock. Use a shared cache store supporting atomic locks on all application servers. |
+| `until` | Last day a team may redeem, through the end of that date in the **application** timezone. It does not end an already applied discount. |
+| `plans` | Eligible current plan keys; an empty array allows any plan. |
+| `label` | Optional string or closure for the operator's code selector. |
+| Team eligibility | Trialing or active. Only one code can be in effect. A team can never reuse the same code, even after removal or exhaustion. |
+| Abuse protection | At most five attempts per person per minute, shared across teams. Code without an actor falls back to the authenticated user or request IP for the limiter. |
+
+Percentage discounts use the sum of PLAN, FEATURE and CUSTOM lines **before other
+discounts**. For a $100 monthly plan, 10% for three months saves $10 on each of the
+first three monthly invoices. A twelve-month $1,200 invoice with only three months
+left saves `$1,200 × 10% × 3/12 = $30`. A $20 monthly fixed discount with three months
+left saves `$20 × 3 = $60` on that annual invoice. Discounts are rounded like prepaid
+discounts and capped at the amount remaining after other discounts; tax is calculated
+after discounts. A fully discounted period advances the next billing date and
+consumes coupon months without creating a zero-value invoice, matching existing billing.
+Prorations and additions never receive a coupon discount. `upcomingLines()` previews
+the same line without consuming any months.
+
+Team owners see **Enter a discount code** in **Plan and usage**, a single-field modal,
+a success notification, and the current discount and remaining months in the plan
+section. Members cannot apply codes. Operators see the current coupon in account
+details and can select a code or remove it with confirmation. Rejections throw
+`Exceptions\CouponRejected`; `getMessage()` is translated and safe to show to the
+user, and `reason` distinguishes unknown, expired, used_up, plan, already_used,
+has_other, ended and too_many. Successful redemption dispatches
+`Events\CouponRedeemed($tenant, $redemption, $by)`. If activity history is enabled,
+redemptions and removals record `coupon_redeemed` and `coupon_removed` with `code`.
+
+**Notes:** Keep coupon definitions in code while their discounts are still needed.
+Deleting a tenant deletes its redemptions, so **maxUses does not count deleted
+teams**. Voiding an invoice **does not restore coupon months**. Changes to a
+coupon definition affect subsequent invoices; stored invoice amounts stay unchanged.
+The development app registers `WELCOME10` (10%, three months) as a working example.
+
 ### Prepaid discounts
 
 ```php
@@ -1073,6 +1196,26 @@ Billing::invoice()->issueInvoiceUsing(function (Model $tenant, Charge $charge): 
 The number and URL are saved on the invoice and the URL becomes the link on the team's page and in the mail (only `http` and `https` links are shown). **If your function throws, the invoice is kept** and the exception is reported — you can still record its payment.
 
 Without your own invoices, `seller()` gives a simple invoice page (seller, the team, number, date, due date, what for, amount, tax rate, tax, total, where to pay) in the team's language. The browser's print dialog saves it as a PDF. The routes of this page are only added to an app that sets `seller()` in the panel provider, so an app that makes its own invoices gets no extra routes.
+
+### Receipts
+
+Enable printable receipts when your customers need proof of payment, including bank transfers:
+
+```php
+Billing::invoice()
+    ->seller(name: 'Your company', address: 'Your address', registrationNumber: 'T1234567890123')
+    ->receipts();
+
+// Optional note, evaluated for each charge:
+Billing::invoice()->seller(name: 'Your company')
+    ->receipts(note: fn (Charge $charge) => "Payment for invoice {$charge->displayNumber()}");
+```
+
+Receipts are off by default. A receipt is available only for a paid charge with `paid_at` and a built-in invoice page (seller configured, no external `invoice_url`). Unpaid and canceled invoices have no receipt. The tenant owner and authorized operators can open it from billing history or invoice row actions; ended teams retain access through their ended-account page. `InvoiceLinks::receiptForTenant()` and `receiptForOperator()` return the URL, or `null` when unavailable.
+
+The receipt uses the invoice number, recipient, seller, total and tax, a note, and the payment method. Both the date received and the issue date use the payment date in the tenant's timezone, so reprinting preserves the date. There is no line-item table. Print it or save it as PDF from your browser. `receipts(false)` disables it; `issuesReceipts()` reads the setting and `getReceiptNote($charge)` resolves the note. The default note is “Payment for invoice :number”.
+
+Japanese revenue stamps are the application's responsibility: card payments do not require one; a paper receipt for cash or bank transfer of ¥50,000 or more may require one. Screen receipts and PDFs are electronic documents. Decide the applicable treatment for your business.
 
 ### When an invoice is not paid
 
@@ -1276,7 +1419,64 @@ Three places, so that a hidden button is not the only protection:
 
 Operators have the buttons *Make look-only* (with a note) and *Make writable again* on each team's row and page, and a *Look-only* badge in the list of states.
 
-### Events
+### Activity log
+
+Opt in to keep a history of SaaS operations, so support can answer who changed a plan or removed a member and when. It is disabled by default: without `activityLog()` there are no activity writes or history sections.
+
+```php
+FilamentWarpSaasPlugin::make()
+    ->activityLog()
+    ->keepActivityFor(365); // null keeps records indefinitely
+```
+
+The shared `WarpSaas` settings also work outside a panel:
+
+```php
+app(WarpSaas::class)->activityLog()->keepActivityFor(30);
+```
+
+| Events | Recorded details |
+| --- | --- |
+| `plan_changed` | Previous and new plan keys |
+| `trial_started`, `trial_extended` | End time; extension in days |
+| `account_activated`, `account_ended`, `account_resumed` | Contract changes; end time |
+| `after_trial_changed` | Whether the account continues |
+| `made_read_only`, `made_writable` | Access changes; read-only reason |
+| `invitation_sent`, `invitation_accepted`, `invitation_revoked` | Recipient or member; role and resend flag |
+| `member_removed`, `member_role_changed` | Member; previous and new role |
+| `exported`, `tenant_deleted` | Export ID; deleted team's name |
+| `feature_granted`, `feature_revoked` | Feature key |
+| `limit_set`, `limit_reset` | Metric and limit (`null` means unlimited) |
+| `meter_limit_set`, `meter_limit_reset` | Meter and supplied limit/budget |
+| `billing_changed` | Setting and previous/new values; unchanged values are omitted |
+| `charge_paid`, `charge_voided` | Invoice number and amount or void reason |
+
+The operator's account detail shows **History**. Team owners see **Member changes** below the Members page, limited to invitations and membership changes for their own team. Both tables show ten rows per page, newest first, in the team's timezone. Event descriptions use the viewer's language and current plan, role, feature, metric and meter labels. Actor names are snapshots; operator and automatic actions are marked.
+
+Applications can record their own events:
+
+```php
+WarpSaas::recordActivity(
+    $team,
+    'support_note',
+    properties: ['ticket' => 'SUP-123'],
+    description: 'Support corrected the delivery address.',
+);
+```
+
+This returns the `Activity` model, or `null` when disabled. Custom descriptions are displayed as escaped text. Avoid storing secrets or sensitive payloads in properties. The actor is the explicit event user when available, otherwise the current panel user or authenticated user; unauthenticated work is automatic. Exports use their requesting user.
+
+Run the retention command regularly; no schedule is installed automatically:
+
+```php
+Schedule::command('warp-saas:prune-activity')->daily();
+```
+
+`php artisan warp-saas:prune-activity --days=30` overrides the configured retention. `keepActivityFor(null)` makes the command do nothing unless `--days` is supplied. Names and email addresses remain in these records, including after a user or tenant is deleted. Tenant exports include activity like other tenant data. Tenant deletion keeps the history and adds one `tenant_deleted` entry. Pruning permanently removes records older than the retention period, even when logging has since been disabled.
+
+## Events
+
+Enable the [Activity log](#activity-log) to persist SaaS events.
 
 `TenantMadeReadOnly` (`tenant`, `account`, `reason`) and `TenantMadeWritable` (`tenant`, `account`) are dispatched when a team goes in and out of look-only mode. (An ended team shown as look-only by `readOnlyAfterEnd()` is not a change of state: it dispatches nothing.)
 
@@ -1420,6 +1620,36 @@ Route::post('/join/{team}', function (Team $team, Request $request) {
 ```
 
 **Who may accept is now your app's job.** `pendingInvitation()` takes no token: it only finds the invitation. Make sure the person really owns the address (a signed link sent to it, or a password they set from a mail sent to it) and that the link is yours before you call `acceptInvitation()`, which still checks that the user's email is the invitation's, that the invitation is pending and that the team has not ended (`InvitationRejected` with `unavailable` or `email_mismatch`). Change an app field of a waiting invitation with `$invitation->mergeMeta(['department_id' => 5])` (`null` removes a key); read one with `$invitation->meta('department_id')`.
+
+### Requiring two-factor authentication per team
+
+Teams can require two-factor authentication for every member, for example to meet a customer's security requirements. This is opt-in for each tenant panel:
+
+```php
+use Filament\Auth\MultiFactor\App\AppAuthentication;
+use Qalainau\FilamentWarpSaas\FilamentWarpSaasPlugin;
+
+$panel
+    ->multiFactorAuthentication([AppAuthentication::make()])
+    ->profile()
+    ->plugin(FilamentWarpSaasPlugin::make()->requireMfaOption());
+```
+
+Configure the user model and MFA storage following [Filament's MFA documentation](https://filamentphp.com/docs/5.x/users/multi-factor-authentication). Warp uses Filament's providers and profile setup UI; it does not implement its own authentication. A provider and profile page are both required: the plugin throws a `LogicException` at boot if either is missing. Do not use the panel-wide `isRequired: true` setting for a team-specific requirement.
+
+Keep the profile page simple (`->profile()`, or `->profile(YourPage::class)` without `isSimple: false`). Members without MFA are sent to the profile, which is outside the team. In Filament 5.12, a full-layout profile on a panel with tenancy draws the team menu there and fails with a `TypeError` (`getTenantBillingUrl()` gets no team).
+
+On **Members**, owners see **Security**, a **Require two-factor authentication for all members** toggle, and a **Two-factor** badge for each member. Owners must set up their own MFA first. Before enabling, a confirmation shows how many members have not set it up yet. Members without MFA are sent to their profile with a persistent warning until they finish setup. This applies to tenant pages and subsequent Livewire requests. Profile, logout, invitation acceptance, ended-account pages and operator panels remain accessible. Other teams remain unaffected.
+
+```php
+WarpSaas::requireMfa($team, true, $owner);
+WarpSaas::requiresMfa($team); // bool
+WarpSaas::requireMfa($team, false); // operator recovery
+```
+
+The requirement is stored in the account's `meta.require_mfa`; no plugin migration is needed. Actual changes dispatch `Events\MfaRequirementChanged($tenant, $required, $by)`. With activity history enabled they record `mfa_required` or `mfa_not_required`. Repeating the same setting does not emit another event. Without `requireMfaOption()` the Members page and middleware stay unchanged.
+
+If a member loses access to their authenticator and Filament recovery codes, an operator can remove the team's requirement with `WarpSaas::requireMfa($team, false)`, or restore access using Filament's recovery procedures. Removing the requirement does not disable a member's MFA or bypass Filament's login challenge.
 
 ## Data export and deletion
 
@@ -1776,6 +2006,42 @@ In this panel `BelongsToTenant` does not limit queries: the operator sees every 
 FilamentWarpSaasPlugin::make()->operatorPanels('admin');
 ```
 
+### Dashboard widgets
+
+Opt in to a snapshot of the numbers a new SaaS operator needs:
+
+```php
+use Filament\Pages\Dashboard;
+use Qalainau\FilamentWarpSaas\FilamentWarpSaasAdminPlugin;
+use Qalainau\FilamentWarpSaas\Widgets\SaasStatsOverview;
+use Qalainau\FilamentWarpSaas\Widgets\SaasTopUsageTable;
+
+$panel
+    ->pages([Dashboard::class])
+    ->plugin(FilamentWarpSaasAdminPlugin::make()->dashboard());
+
+// Show just one widget:
+FilamentWarpSaasAdminPlugin::make()->dashboard([SaasTopUsageTable::class]);
+// ->dashboard(false), or omitting ->dashboard(), registers neither widget.
+```
+
+The widgets are added to the panel's widgets, so the panel needs a `Filament\Pages\Dashboard` page (or your own page that renders its panel widgets). They use the admin plugin's `authorize()` check, including direct Livewire requests, and are unavailable on a tenant panel.
+
+| Number | Definition |
+| --- | --- |
+| Monthly recurring revenue (MRR) | Accounts whose status is Active, excluding trials and contracts that have already ended. The sum of `upcomingLines()` before tax, divided by the contract's billing months (1 for monthly, 12 for annual, or its prepaid period). Future end dates remain included. Manual billing and non-billable accounts are excluded. Currencies are displayed separately using `Money`; they are never converted or added together. Without billing, the widget explains that billing is not set up. |
+| Paying teams / teams on a trial | Recorded account rows whose current status is Active / Trialing. These status counts also include free or manually billed active accounts; teams without an account row are not counted. |
+| New contracts / cancellations this month | `activated_at` / `ended_at` in the current application month. A cancellation also requires `activated_at` (an actual contract); future end dates within this month count. |
+| Trial to contract | Of accounts whose `trial_ends_at` is between now minus 90 days and now, the percentage with `activated_at`. With no ended trials the widget shows an explanation instead of a percentage. |
+| Usage cost this month | Sum of `warp_saas_usages.cost` in the current application month. Costs have no currency column, so they are shown as numbers in the units supplied by your application; record all costs in the same unit. |
+| Top usage this month | Up to ten tenants ordered by summed cost, with summed quantity (uses). Names use Filament's tenant naming, as on Accounts; names link to the configured AccountResource's details when it is enabled and accessible. Deleted tenants retain their usage totals and show a dash. |
+
+“Month” uses `config('app.timezone')`, from its first day at 00:00 up to (excluding) the next month's first day. The metrics read existing records; no schema changes or historical revenue import are required. **MRR is an estimate at current prices, including the discounts and custom lines returned by `upcomingLines()`, not money received.** It follows that method's current-period preview, including the treatment of previously billed yearly add-ons. It is not a churn rate or an accounting ledger.
+
+`Support\SaasMetrics` exposes `mrr()`, `activeCount()`, `trialCount()`, `newThisMonth()`, `endedThisMonth()`, `trialConversion(int $days = 90)`, `usageCostThisMonth()` and `topUsage(int $limit = 10)`. Results, including an empty conversion, are cached for five minutes under `warp-saas:metrics:<name>:<generation>`. `SaasMetrics::flush()` changes the cache generation for every metric and parameter combination; previous values expire normally. Writes do not automatically invalidate the cache.
+
+MRR reads accounts in chunks of 200 and loads tenants together by morph type, attaching each account before calling billing. In `AdminDashboardTest`, **50 monthly accounts using `HasSaasAccount`, without coupons or custom query callbacks, take 2 SQL queries total (accounts + tenants), with 0 per-account queries; the second call takes 0**. Each additional chunk needs an account query and a tenant query per morph type. The existing billing preview can do additional queries: configured coupons look up the active redemption once per account; tenant models without `HasSaasAccount` and application `linesUsing()` / timezone callbacks can also query. Keep callbacks quick and free of side effects.
+
 ### What you can do
 
 The resource **Accounts** lists every team: name, plan, state, trial or contract dates, number of members, created. You can search by name, filter by state and plan, and open the team's page with its details and its exports. Buttons, each with a confirmation and each checked with `authorize()`:
@@ -2029,10 +2295,10 @@ Time-dependent code (trials, expiry) is easiest with `$this->travelTo('2026-11-2
 ## Not included (yet)
 
 - Refunds and chargebacks for card payments. Do them in the Stripe dashboard ([Card payments](#card-payments-stripe)).
-- Payment providers other than Stripe, and receipts or tax documents made by a provider.
-- Reports and dashboards about your customers (revenue, churn, usage by team).
+- Payment providers other than Stripe, provider-issued receipts, and tax documents beyond the built-in invoice and receipt.
+- Historical revenue reports, churn rates and accounting exports. The opt-in [dashboard widgets](#dashboard-widgets) cover current MRR, contract counts, trial conversion and monthly usage costs.
 - Signing in as a customer from the operator panel (impersonation).
-- A button on the team's side to delete its own account.
+- Immediate self-service account deletion. Owners can [cancel their contract](#cancellation-by-the-owner); data is deleted after the configured retention period.
 - A public sign-up form for trials. Your landing page is yours; the plugin starts the trial when the team is created.
 - Custom fields per team, and a daily health-check mail.
 
@@ -2045,6 +2311,20 @@ Time-dependent code (trials, expiry) is easiest with `$this->travelTo('2026-11-2
 - A queue worker for exports and mails
 
 The interface is in English, Japanese, German, French, Spanish, Italian, Brazilian Portuguese, Korean and Chinese (simplified and traditional).
+
+## Troubleshooting
+
+### `php artisan warp:doctor`
+
+If something does not work after installing or updating, run:
+
+```bash
+php artisan warp:doctor
+```
+
+It checks every Warp plugin in your app at once and changes nothing: the installed versions and whether Filament and Livewire meet each plugin's minimum, whether `php artisan filament:assets` was run after the last update, whether all Warp migrations have run, saved rows that a tenant panel cannot see, and the queue (the `sync` driver, failed Warp jobs). It exits with code 1 when it finds an error, so you can also run it after a deploy. Add `--json` for a machine-readable report. `php artisan about` also shows a short "Warp" section (versions and assets).
+
+When you contact support, please paste the output.
 
 ## Support
 

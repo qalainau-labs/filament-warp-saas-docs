@@ -4,6 +4,25 @@ All notable changes to `qalainau/filament-warp-saas` are documented here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+### Added
+
+- Opt-in operator dashboard widgets for MRR by currency, account and trial counts, monthly contracts and cancellations, trial conversion, and top usage costs, with cached metrics and ten languages.
+
+- Opt-in per-team two-factor authentication requirements using Filament MFA, owner controls and member setup badges, persistent tenant middleware, translated warnings, events and activity history.
+
+- Opt-in discount codes with percentage or monthly fixed discounts, limited billing months, expiry, plan restrictions, shared redemption limits, owner and operator actions, translated rejections, and activity history.
+
+- Opt-in printable receipts for paid invoices, with tenant-local payment dates, tax breakdowns, custom notes and links in tenant and operator billing histories.
+
+- Opt-in owner cancellation with reasons and comments, access through the current period, withdrawal before the end, operator details, cancellation events and activity history.
+
+- Opt-in limit warnings at configurable percentages, with owner emails, a plan upgrade link, tenant panel banners, and `LimitNearing` events for plan limits, monthly usage and budgets.
+
+- Opt-in activity history with actor snapshots, translated operator and member views, custom application events, tenant export/deletion support, and configurable retention with `warp-saas:prune-activity`.
+- `php artisan warp:doctor` checks the installed Warp plugins in one go without changing anything: versions, the Filament and Livewire minimums, assets that were not published with `php artisan filament:assets`, migrations that have not run, saved rows without a tenant, and the queue. `php artisan about` shows a short "Warp" section. With several Warp plugins installed there is still one command and one section.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added
