@@ -4,6 +4,16 @@ All notable changes to `qalainau/filament-warp-saas` are documented here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07
+
+### Added
+
+- `php artisan warp:doctor --database=<connection>` checks the migrations and the rows without a tenant on that database connection instead of the default one, for apps that keep the Warp tables on another connection.
+
+### Fixed
+
+- `php artisan warp:doctor` no longer repeats a table's "rows without a tenant" line once for every database on the same MySQL or PostgreSQL server that has a table with the same name (Laravel 12 and later). It now counts only the database the app uses, so the numbers are right too.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
