@@ -1,0 +1,35 @@
+{
+    "version": "0.6.0",
+    "scope": "full",
+    "since": "v0.5.0（e3f2ead72）",
+    "browser": {
+        "scope": "changed",
+        "scripts": 36,
+        "total": 44,
+        "since": "0.5.0"
+    },
+    "tested_on": "2026-12-10",
+    "combinations": 24,
+    "passed": 24,
+    "tests": 1795,
+    "php": [
+        "8.3",
+        "8.4",
+        "8.5"
+    ],
+    "laravel": [
+        "12",
+        "13"
+    ],
+    "databases": [
+        "SQLite 3.45.2",
+        "MySQL 8.4.2",
+        "MariaDB 11.8.10",
+        "PostgreSQL 18.0"
+    ],
+    "lowest": {
+        "laravel": "12.62.0",
+        "filament": "5.11.2",
+        "livewire": "4.4.8"
+    }
+}

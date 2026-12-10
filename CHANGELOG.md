@@ -4,6 +4,23 @@ All notable changes to `qalainau/filament-warp-saas` are documented here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
+### Added
+
+- `FilamentWarpSaasAdminPlugin::make()->usageCostCurrency('USD')` shows “Usage cost this month” and the Cost column of “Top usage this month” on the operator dashboard with that currency (in the viewer's language, up to 6 decimal places). Without it they stay plain numbers.
+
+### Fixed
+
+- On SQLite, creating an account from an invitation no longer fails now and then with `database is locked` and a 500 when another request (such as the session) writes at the same moment. The password is now hashed before the database transaction, and the transaction is tried again (up to 3 times) when the database was busy. The README's SQLite note now shows `busy_timeout` and `transaction_mode` for `config/database.php`.
+- After the owner cancels, “Contract” on *Plan and usage* shows “Cancelled, usable until …” instead of “Active”, and goes back to “Active” when the cancellation is withdrawn.
+- A receipt no longer shows the same day twice (“Date received” and “Date”); only “Date received” is left.
+- The texts no longer call the tenant a “team”, so they fit apps that call it a company, a store or a workspace. The operator panel says “account” (“Paying accounts”, “Accounts on a trial”); the pages for the tenant's people leave the word out (“You have already used this code.”). If you override these texts in `lang/vendor/filament-warp-saas`, check the changed keys in `activity`, `admin`, `billing`, `coupons`, `dashboard`, `mfa`, `plans` and `saas`.
+
+### Changed
+
+- `createUsersUsing()`: `$data` now also has `hashed_password`. To move: save `$data['hashed_password']` as the password instead of `Hash::make($data['password'])`, and if you pass the whole `$data` to `create()`, pick the attributes instead (the new key is not a column).
+
 ## [0.5.0] - 2026-12-07
 
 ### Added

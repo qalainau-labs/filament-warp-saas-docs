@@ -1307,6 +1307,15 @@ Events to send: `checkout.session.completed`, `payment_intent.succeeded`, `payme
 
 Each event ID is processed once, using the plugin's `warp_saas_stripe_events` table. `warp-saas:bill` removes records older than 90 days. If processing fails, the event record is removed and the route returns 500 so Stripe can retry.
 
+**On SQLite** (the default for new Laravel apps), two requests that write at the same moment can make one of them fail with `database is locked` and a 500 — for example, a person creating their account from an invitation while their session is being saved. New apps don't set a wait time, so SQLite gives up at once. Add these to the `sqlite` connection in `config/database.php`:
+
+```php
+'busy_timeout' => 5000,             // wait up to 5 seconds for the other write instead of failing
+'transaction_mode' => 'IMMEDIATE',  // Laravel 12.26 and later: take the write lock when the transaction starts
+```
+
+Warp SaaS also creates the password hash before it opens the transaction and tries the transaction again (up to 3 times) when the database was busy. On MySQL, MariaDB and PostgreSQL none of this is needed.
+
 **On SQLite**, Stripe often sends two events at the same moment (for example `payment_method.attached` and `customer.updated` when a card is replaced), and SQLite lets only one request write at a time. The second one can fail with `database is locked` and get a 500. Nothing is lost: Stripe sends it again later, and it is processed then. On MySQL, MariaDB and PostgreSQL this does not happen. With `stripe listen` on your machine, a failed event is not sent again by itself; resend it with `stripe events resend <event id>`.
 
 When a saved payment method is detached, its matching account's card details are cleared. When a customer is deleted, its matching account's customer ID and card details are cleared. The contract continues with Card as its billing method, and existing invoices stay unchanged. *Plan and usage* then shows *The card was removed on Stripe. Add a card before the next invoice.* instead of *No card yet*, until a card is saved again. The next card charge fails with `no_card` and sends the owner an email with a *Pay by card* button to save a new card and pay.
@@ -1573,7 +1582,7 @@ How the token is handled: 64 random characters; the database keeps only its **SH
 | `invitationMailUsing(?Closure $callback)` | Add to the plugin's invitation mail instead of replacing it: `fn (MailMessage $mail, Invitation $invitation, Model $tenant)` (by name). Add lines to `$mail`, or return another `MailMessage`. Called before the last line (“If you did not expect…”), in the language of the mail, so `__()` is translated for the person invited. Example: tell each role where to sign in — `fn (MailMessage $mail, Invitation $invitation) => $invitation->role === 'technician' ? $mail->line(__('Technicians sign in at :url', ['url' => url('/field')])) : $mail`. Not called when `sendInvitationsUsing()` is set. |
 | `invitedMemberPivotUsing(?Closure $callback)` | Extra pivot columns when an invitation is accepted: `fn (Invitation $invitation, Model $tenant, Authenticatable $user): array` (by name). Use it to copy app fields from `$invitation->meta` — e.g. `['department_id' => $invitation->meta('department_id')]`. The role column always comes from the invitation, and the pivot of someone who already was a member is left alone. |
 | `redirectAfterInvitationUsing(?Closure $callback)` | Where a person goes after joining from the invitation page: `fn (Model $tenant, Authenticatable $user, Invitation $invitation): ?string` (by name). Return a URL, or `null` for the default — the team in the panel of the invitation page. Use it when roles use different panels: the invitation page lives in one panel, and a person whose role cannot open that panel would get a 403 or 404 right after joining. Example: `fn (Company $tenant, User $user) => $user->isTechnicianOf($tenant) ? Filament::getPanel('field')->getUrl($tenant) : null`. It is called after the person has become a member, and not when the invitation is refused. |
-| `createUsersUsing(?Closure $callback)` | `fn (array $data): Authenticatable` — create the user for a person who has no account. `$data` has `name`, `email` and the **plain** `password`. Default: your auth user model with those three (password hashed, `email_verified_at` set when the column exists). Use it if your users need more fields or a different model. |
+| `createUsersUsing(?Closure $callback)` | `fn (array $data): Authenticatable` — create the user for a person who has no account. `$data` has `name`, `email`, the **plain** `password` and `hashed_password` (already hashed). Save `hashed_password` as the password instead of hashing `password` yourself: the callback runs inside a database transaction, and hashing there keeps the database locked for about 0.2 seconds. Pick the attributes you save (`$data` has a key your table doesn't have). Default: your auth user model with name, email and the hashed password ( `email_verified_at` set when the column exists). Use it if your users need more fields or a different model. |
 | `allowRegistrationFromInvitations(bool $allowed = true)` | With `false`, a person without an account is told to create one first and come back. |
 
 | Call | What it does |
@@ -2025,15 +2034,23 @@ FilamentWarpSaasAdminPlugin::make()->dashboard([SaasTopUsageTable::class]);
 // ->dashboard(false), or omitting ->dashboard(), registers neither widget.
 ```
 
+Use `->usageCostCurrency(?string $currency)` on the admin plugin when all recorded usage costs share a currency:
+
+```php
+FilamentWarpSaasAdminPlugin::make()->dashboard()->usageCostCurrency('USD');
+```
+
+The code must be three uppercase letters (ISO 4217), or `null` to show numbers without a currency. An invalid shape throws `InvalidArgumentException`. Both the monthly usage cost and the top-usage Cost column use the viewer's locale, keep up to six decimal places, and omit trailing zeros beyond the currency's usual decimal places. This setting formats the stored costs; it does not convert them.
+
 The widgets are added to the panel's widgets, so the panel needs a `Filament\Pages\Dashboard` page (or your own page that renders its panel widgets). They use the admin plugin's `authorize()` check, including direct Livewire requests, and are unavailable on a tenant panel.
 
 | Number | Definition |
 | --- | --- |
 | Monthly recurring revenue (MRR) | Accounts whose status is Active, excluding trials and contracts that have already ended. The sum of `upcomingLines()` before tax, divided by the contract's billing months (1 for monthly, 12 for annual, or its prepaid period). Future end dates remain included. Manual billing and non-billable accounts are excluded. Currencies are displayed separately using `Money`; they are never converted or added together. Without billing, the widget explains that billing is not set up. |
-| Paying teams / teams on a trial | Recorded account rows whose current status is Active / Trialing. These status counts also include free or manually billed active accounts; teams without an account row are not counted. |
+| Paying accounts / accounts on a trial | Recorded account rows whose current status is Active / Trialing. These status counts also include free or manually billed active accounts; teams without an account row are not counted. |
 | New contracts / cancellations this month | `activated_at` / `ended_at` in the current application month. A cancellation also requires `activated_at` (an actual contract); future end dates within this month count. |
 | Trial to contract | Of accounts whose `trial_ends_at` is between now minus 90 days and now, the percentage with `activated_at`. With no ended trials the widget shows an explanation instead of a percentage. |
-| Usage cost this month | Sum of `warp_saas_usages.cost` in the current application month. Costs have no currency column, so they are shown as numbers in the units supplied by your application; record all costs in the same unit. |
+| Usage cost this month | Sum of `warp_saas_usages.cost` in the current application month. Costs have no currency column. By default they are shown as numbers in the units supplied by your application; set `usageCostCurrency()` to display that currency. Record all costs in the same unit. |
 | Top usage this month | Up to ten tenants ordered by summed cost, with summed quantity (uses). Names use Filament's tenant naming, as on Accounts; names link to the configured AccountResource's details when it is enabled and accessible. Deleted tenants retain their usage totals and show a dash. |
 
 “Month” uses `config('app.timezone')`, from its first day at 00:00 up to (excluding) the next month's first day. The metrics read existing records; no schema changes or historical revenue import are required. **MRR is an estimate at current prices, including the discounts and custom lines returned by `upcomingLines()`, not money received.** It follows that method's current-period preview, including the treatment of previously billed yearly add-ons. It is not a churn rate or an accounting ledger.
