@@ -742,6 +742,8 @@ Team::whereAccountActive()->get();   // a query scope: Active and Trialing teams
 | `dataRetention(int $days = 30)` | How long the data of an ended team is kept. Shown on the ended page; `warp-saas:purge` deletes after it. |
 | `contactUrl(…)` | The *Contact us* link in the bar (owners only) and on the ended page. |
 
+With `startTrialOnTenantCreated()`, trials for tenants created by a data migration before the plugin's tables exist start when `migrate` finishes. If the filament-warp-saas migrations have not been run and its tables are still missing, `migrate` fails with `TrialTableMissing`, which lists the tenants whose trials need to be started.
+
 ### The five actions
 
 All are static and change the account row under a lock. Each one returns the `Account`, and the model you pass (and the current tenant model) is updated, so `$team->accountStatus()` is right on the next line.

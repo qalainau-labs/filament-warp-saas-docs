@@ -4,6 +4,12 @@ All notable changes to `qalainau/filament-warp-saas` are documented here.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-13
+
+### Fixed
+
+- With `startTrialOnTenantCreated()` on, `php artisan migrate` no longer stops with “no such table: warp_saas_accounts” when one of the app's own (data) migrations creates a tenant before the plugin's tables exist. The trial of such a tenant now starts when the migrations finish; if the plugin's tables are still missing then (its migrations were not run), `migrate` fails with `TrialTableMissing`, which lists the tenants, instead of leaving them on a free contract.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added
