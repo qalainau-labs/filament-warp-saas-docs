@@ -4,6 +4,12 @@ All notable changes to `qalainau/filament-warp-saas` are documented here.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-13
+
+### Fixed
+
+- A data migration that writes a tenant's data (for example inside `WarpSaas::actingAs()`) before the plugin's tables exist no longer stops `php artisan migrate` with “no such table: warp_saas_accounts”. Until that table exists, the tenant is checked like a tenant without an account row (the default plan's limits apply; no tenant can be read-only yet), and limit warnings are not sent; outside migrations nothing changes.
+
 ## [0.6.1] - 2026-12-13
 
 ### Fixed
