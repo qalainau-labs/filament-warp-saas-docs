@@ -4,6 +4,12 @@ All notable changes to `qalainau/filament-warp-saas` are documented here.
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-21
+
+### Fixed
+
+- In a panel with `->spa()`, leaving the data export page while it was refreshing the export list (every 3 seconds while an export runs) no longer fills the browser console with errors such as “getSelectedRecordsCount is not defined”. An answer that arrives after you have left a page is no longer applied to that page.
+
 ## [0.6.2] - 2026-12-13
 
 ### Fixed
