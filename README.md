@@ -1532,6 +1532,7 @@ For owners, in the tenant panel: a table of members (change role, remove) and a 
 The rules, enforced in the code and not only by the buttons:
 
 - **The last owner cannot be removed or given a lower role** (`MemberChangeBlocked`).
+- **A role changed by someone else is not overwritten.** If it changed after *Change role* was opened, nothing is saved and a message says so.
 - **Only an owner can give or take away an owner role.** Inviting someone as an owner is also refused for a non-owner.
 - **The limit is checked when the invitation is sent.** A pending invitation takes one place of the `members` limit (that is how `members` is counted); an invitation that has expired no longer does. An email that is already a member or already has a pending invitation is refused (case does not matter).
 - Resending is possible once a minute, makes a new link and stops the old one.

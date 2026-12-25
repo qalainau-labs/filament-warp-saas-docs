@@ -2,7 +2,15 @@
 
 All notable changes to `qalainau/filament-warp-saas` are documented here.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-25
+
+### Changed
+
+- *Change role* on the *Members* page no longer overwrites a role that someone else changed after you opened the window: nothing is saved and a message says so.
+
+### Fixed
+
+- With a table prefix on the database connection (such as `app_`), `php artisan migrate` on MySQL no longer fails because an index name is longer than 64 characters. This changes new installations only; an existing installation keeps its indexes and needs no migration.
 
 ## [0.6.3] - 2026-12-21
 
