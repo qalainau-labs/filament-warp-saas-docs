@@ -2,6 +2,17 @@
 
 All notable changes to `qalainau/filament-warp-saas` are documented here.
 
+## [Unreleased]
+
+## [0.8.0] - 2026-12-26
+
+**If your `composer.json` says `"qalainau/filament-warp-saas": "^0.7"`, change it to `^0.8`.** Before 1.0, `^0.7` does not install 0.8.
+
+### Security
+
+- Text that starts with a full-width `＝`, `＋`, `－` or `＠`, or with one of these signs after spaces, is now also written as text in the CSV files of a tenant export, so a spreadsheet does not run it as a formula.
+- Stripe webhooks are refused while no webhook secret is set. Set `services.stripe.webhook_secret` (or the second argument of `stripe()`) if you have not yet.
+
 ## [0.7.0] - 2026-12-25
 
 ### Changed

@@ -63,6 +63,8 @@ composer config --auth http-basic.qalainau.privato.pub "your-email" "your-licens
 composer require qalainau/filament-warp-saas
 php artisan migrate
 ```
+Upgrading from 0.7: if your `composer.json` says `"^0.7"`, change it to `"^0.8"`.
+
 
 The migrations create five tables: `warp_saas_accounts`, `warp_saas_invitations`, `warp_saas_exports`, `warp_saas_usages` and `warp_saas_charges` (the invoices of [billing](#billing)). Later versions add columns with `update_warp_saas_*` migrations, among them `update_warp_saas_accounts_add_read_only` ([look-only mode](#look-only-mode)), `update_warp_saas_accounts_add_after_trial` ([after the trial](#after-the-trial)) and `update_warp_saas_add_cards` ([card payments](#card-payments-stripe)). Your tables are not changed. To edit the migration, publish it with `php artisan vendor:publish --tag=filament-warp-saas-migrations` **before** the first `php artisan migrate`: Warp SaaS then runs your copy instead of its own. If the tables already exist, change them with a migration of your own.
 
